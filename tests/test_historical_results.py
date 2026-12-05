@@ -79,19 +79,18 @@ def test_unknown_historical_tournament_returns_404(tmp_path, monkeypatch):
     assert response.status_code == 404
 
 
-def test_delete_single_historical_game_updates_archive_and_statistics(tmp_path, monkeypatch):
+def test_delete_single_historical_tournament_removes_all_matches_and_stats(tmp_path, monkeypatch):
     client, tournament_id = completed_tournament(tmp_path, monkeypatch)
 
-    deleted = client.delete(f"/api/historical-results/{tournament_id}/games/G1")
+    deleted = client.delete(f"/api/historical-results/{tournament_id}")
     assert deleted.status_code == 204
 
-    detail = client.get(f"/api/historical-results/{tournament_id}").json()
-    results = detail["tournaments"][0]["results"]
-    assert len(results) == 5
-    assert all(result["game_id"] != "G1" for result in results)
-    assert client.get("/api/historical-results").json()["summary"]["games"] == 5
+    history = client.get("/api/historical-results").json()
+    assert history["summary"]["tournaments"] == 0
+    assert history["summary"]["games"] == 0
+    assert history["summary"]["players"] == 0
 
-    missing = client.delete(f"/api/historical-results/{tournament_id}/games/G1")
+    missing = client.delete(f"/api/historical-results/{tournament_id}")
     assert missing.status_code == 404
 
 
