@@ -312,8 +312,8 @@ class TournamentStateStore:
         except sqlite3.Error as exc:
             raise TournamentStoreError(f"Could not delete tournament: {exc}") from exc
 
-    def delete_completed_game(self, tournament_id: str, game_id: str) -> None:
-        """Remove one archived game result without changing player records or standings."""
+    def delete_completed_tournament(self, tournament_id: str) -> None:
+        """Delete one completed tournament and its events, preserving players and active tournaments."""
         try:
             with self._connection() as connection:
                 row = connection.execute(
@@ -323,38 +323,20 @@ class TournamentStateStore:
                 if row is None:
                     raise TournamentStoreError(f"Unknown tournament: {tournament_id}")
                 snapshot = json.loads(row["state_json"])
-                runtime = snapshot.get("runtime", {})
-                results = runtime.get("results", [])
-                remaining = [result for result in results if result.get("game_id") != game_id]
-                if len(remaining) == len(results):
+                if snapshot.get("runtime", {}).get("champion") is None:
                     raise TournamentStoreError(
-                        f"Unknown game {game_id} in tournament {tournament_id}"
+                        f"Tournament {tournament_id} is not completed"
                     )
-                runtime["results"] = remaining
-                snapshot["runtime"] = runtime
                 connection.execute(
-                    "UPDATE tournaments SET state_json = ?, updated_at = ? WHERE tournament_id = ?",
-                    (
-                        json.dumps(snapshot, separators=(",", ":"), sort_keys=True),
-                        self._utc_now(),
-                        tournament_id,
-                    ),
+                    "DELETE FROM tournament_events WHERE tournament_id = ?",
+                    (tournament_id,),
                 )
                 connection.execute(
-                    """
-                    INSERT INTO tournament_events (
-                        tournament_id, event_type, payload_json, occurred_at
-                    ) VALUES (?, ?, ?, ?)
-                    """,
-                    (
-                        tournament_id,
-                        "historical_game_deleted",
-                        json.dumps({"game_id": game_id}, separators=(",", ":"), sort_keys=True),
-                        self._utc_now(),
-                    ),
+                    "DELETE FROM tournaments WHERE tournament_id = ?",
+                    (tournament_id,),
                 )
         except sqlite3.Error as exc:
-            raise TournamentStoreError(f"Could not delete historical game: {exc}") from exc
+            raise TournamentStoreError(f"Could not delete historical tournament: {exc}") from exc
 
     def clear_completed(self) -> int:
         """Delete completed tournament archives and their events, preserving active tournaments."""
