@@ -490,6 +490,24 @@ def get_historical_tournament(tournament_id: str) -> dict:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
+@app.delete("/api/historical-results/{tournament_id}/games/{game_id}", status_code=204)
+def delete_historical_game(tournament_id: str, game_id: str) -> None:
+    try:
+        tournament_store().delete_completed_game(tournament_id, game_id)
+    except TournamentStoreError as exc:
+        if str(exc).startswith(("Unknown tournament:", "Unknown game ")):
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.delete("/api/historical-results")
+def clear_historical_games() -> dict:
+    try:
+        return {"deleted_tournaments": tournament_store().clear_completed()}
+    except TournamentStoreError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
 @app.get("/api/tournaments")
 def list_unfinished_tournaments() -> list[dict]:
     try:
