@@ -234,9 +234,11 @@ $('player-gender-toggle').addEventListener('click',()=>{
 });
 async function loadSavedPlayers(){
  const saved=await api('/api/saved-players?active_only=true');
- $('saved-player-select').innerHTML='<option value="">Select a player…</option>'+saved.map(p=>'<option value="'+escapeHtml(p.player_id)+'">'+escapeHtml(p.display_name)+' ('+p.gender+')</option>').join('');
- $('add-saved-player').disabled=!saved.length;
- if(!saved.length)$('saved-player-status').textContent='No active saved players. Add players below or manage the roster in Setup.';
+ const registeredNames=new Set(state.players.map(p=>p.display_name.trim().toLocaleLowerCase()));
+ const available=saved.filter(p=>!registeredNames.has(p.display_name.trim().toLocaleLowerCase()));
+ $('saved-player-select').innerHTML='<option value="">Select a player…</option>'+available.map(p=>'<option value="'+escapeHtml(p.player_id)+'">'+escapeHtml(p.display_name)+' ('+p.gender+')</option>').join('');
+ $('add-saved-player').disabled=!available.length;
+ if(!available.length)$('saved-player-status').textContent=saved.length?'All active saved players are already registered.':'No active saved players. Add players below or manage the roster in Setup.';
  else $('saved-player-status').textContent='';
 }
 $('add-saved-player').addEventListener('click',async()=>{
@@ -252,6 +254,7 @@ $('add-saved-player').addEventListener('click',async()=>{
   }
   await api('/api/registration/players',{method:'POST',body:JSON.stringify({display_name:player.display_name,gender:player.gender})});
   await refresh();
+  await loadSavedPlayers();
   $('saved-player-select').value='';
   $('saved-player-status').textContent=player.display_name+' added to registration.';
   notify('Saved player added.');
@@ -270,7 +273,7 @@ $('player-form').addEventListener('submit',async e=>{e.preventDefault();try{
 }catch(err){notify(err.message,true)}});
 
 $('players').addEventListener('change',async e=>{const id=e.target.dataset.paid;if(!id)return;try{await api('/api/registration/players/'+id+'/payment',{method:'PUT',body:JSON.stringify({paid:e.target.checked})});await refresh();notify('Payment status updated.');}catch(err){notify(err.message,true);await refresh();}});
-$('players').addEventListener('click',async e=>{const id=e.target.dataset.remove;if(!id)return;try{await api('/api/registration/players/'+id,{method:'DELETE'});await refresh();notify('Player removed.')}catch(err){notify(err.message,true)}});
+$('players').addEventListener('click',async e=>{const id=e.target.dataset.remove;if(!id)return;try{await api('/api/registration/players/'+id,{method:'DELETE'});await refresh();await loadSavedPlayers();notify('Player removed.')}catch(err){notify(err.message,true)}});
 $('draw-button').addEventListener('click',async()=>{try{
  const mixed={};$('draw-inputs').querySelectorAll('input').forEach(i=>{if(!i.value)throw new Error('Enter a number for every player.');mixed[i.dataset.mixed]=Number(i.value)});
  const byGender={male:new Set(),female:new Set()};state.players.forEach(p=>{const n=mixed[p.player_id];if(byGender[p.gender].has(n))throw new Error('Duplicate draw number '+n+' among '+p.gender+' players. Each number may be used once per gender.');byGender[p.gender].add(n);});const result=await api('/api/registration/draw',{method:'POST',body:JSON.stringify({mixed_draws:mixed})});state=result;render();notify('Teams created. Review the pairings and assign seeds.');
