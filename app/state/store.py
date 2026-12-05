@@ -312,6 +312,81 @@ class TournamentStateStore:
         except sqlite3.Error as exc:
             raise TournamentStoreError(f"Could not delete tournament: {exc}") from exc
 
+    def delete_completed_game(self, tournament_id: str, game_id: str) -> None:
+        """Remove one archived game result without changing player records or standings."""
+        try:
+            with self._connection() as connection:
+                row = connection.execute(
+                    "SELECT state_json FROM tournaments WHERE tournament_id = ?",
+                    (tournament_id,),
+                ).fetchone()
+                if row is None:
+                    raise TournamentStoreError(f"Unknown tournament: {tournament_id}")
+                snapshot = json.loads(row["state_json"])
+                runtime = snapshot.get("runtime", {})
+                results = runtime.get("results", [])
+                remaining = [result for result in results if result.get("game_id") != game_id]
+                if len(remaining) == len(results):
+                    raise TournamentStoreError(
+                        f"Unknown game {game_id} in tournament {tournament_id}"
+                    )
+                runtime["results"] = remaining
+                snapshot["runtime"] = runtime
+                connection.execute(
+                    "UPDATE tournaments SET state_json = ?, updated_at = ? WHERE tournament_id = ?",
+                    (
+                        json.dumps(snapshot, separators=(",", ":"), sort_keys=True),
+                        self._utc_now(),
+                        tournament_id,
+                    ),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO tournament_events (
+                        tournament_id, event_type, payload_json, occurred_at
+                    ) VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        tournament_id,
+                        "historical_game_deleted",
+                        json.dumps({"game_id": game_id}, separators=(",", ":"), sort_keys=True),
+                        self._utc_now(),
+                    ),
+                )
+        except sqlite3.Error as exc:
+            raise TournamentStoreError(f"Could not delete historical game: {exc}") from exc
+
+    def clear_completed(self) -> int:
+        """Delete completed tournament archives and their events, preserving active tournaments."""
+        try:
+            with self._connection() as connection:
+                rows = connection.execute(
+                    "SELECT tournament_id, state_json FROM tournaments"
+                ).fetchall()
+                completed_ids = []
+                for row in rows:
+                    try:
+                        runtime = json.loads(row["state_json"]).get("runtime", {})
+                    except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+                        raise TournamentStoreError(
+                            f"Could not inspect tournament {row['tournament_id']}: {exc}"
+                        ) from exc
+                    if runtime.get("champion") is not None:
+                        completed_ids.append(row["tournament_id"])
+                if completed_ids:
+                    placeholders = ",".join("?" for _ in completed_ids)
+                    connection.execute(
+                        f"DELETE FROM tournament_events WHERE tournament_id IN ({placeholders})",
+                        completed_ids,
+                    )
+                    connection.execute(
+                        f"DELETE FROM tournaments WHERE tournament_id IN ({placeholders})",
+                        completed_ids,
+                    )
+                return len(completed_ids)
+        except sqlite3.Error as exc:
+            raise TournamentStoreError(f"Could not clear historical games: {exc}") from exc
+
     def events(self, tournament_id: str) -> list[dict[str, Any]]:
         try:
             with self._connect() as connection:
