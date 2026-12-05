@@ -312,6 +312,63 @@ class TournamentStateStore:
         except sqlite3.Error as exc:
             raise TournamentStoreError(f"Could not delete tournament: {exc}") from exc
 
+    def delete_completed_tournament(self, tournament_id: str) -> None:
+        """Delete one completed tournament and its events, preserving players and active tournaments."""
+        try:
+            with self._connection() as connection:
+                row = connection.execute(
+                    "SELECT state_json FROM tournaments WHERE tournament_id = ?",
+                    (tournament_id,),
+                ).fetchone()
+                if row is None:
+                    raise TournamentStoreError(f"Unknown tournament: {tournament_id}")
+                snapshot = json.loads(row["state_json"])
+                if snapshot.get("runtime", {}).get("champion") is None:
+                    raise TournamentStoreError(
+                        f"Tournament {tournament_id} is not completed"
+                    )
+                connection.execute(
+                    "DELETE FROM tournament_events WHERE tournament_id = ?",
+                    (tournament_id,),
+                )
+                connection.execute(
+                    "DELETE FROM tournaments WHERE tournament_id = ?",
+                    (tournament_id,),
+                )
+        except sqlite3.Error as exc:
+            raise TournamentStoreError(f"Could not delete historical tournament: {exc}") from exc
+
+    def clear_completed(self) -> int:
+        """Delete completed tournament archives and their events, preserving active tournaments."""
+        try:
+            with self._connection() as connection:
+                rows = connection.execute(
+                    "SELECT tournament_id, state_json FROM tournaments"
+                ).fetchall()
+                completed_ids = []
+                for row in rows:
+                    try:
+                        runtime = json.loads(row["state_json"]).get("runtime", {})
+                    except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+                        raise TournamentStoreError(
+                            f"Could not inspect tournament {row['tournament_id']}: {exc}"
+                        ) from exc
+                    if runtime.get("champion") is not None:
+                        completed_ids.append(row["tournament_id"])
+                if completed_ids:
+                    placeholders = ",".join("?" for _ in completed_ids)
+                    connection.execute(
+                        f"DELETE FROM tournament_events WHERE tournament_id IN ({placeholders})",
+                        completed_ids,
+                    )
+                    connection.execute(
+                        f"DELETE FROM tournaments WHERE tournament_id IN ({placeholders})",
+                        completed_ids,
+                    )
+                return len(completed_ids)
+        except sqlite3.Error as exc:
+            raise TournamentStoreError(f"Could not clear historical games: {exc}") from exc
+
     def events(self, tournament_id: str) -> list[dict[str, Any]]:
         try:
             with self._connect() as connection:

@@ -77,3 +77,37 @@ def test_unknown_historical_tournament_returns_404(tmp_path, monkeypatch):
     monkeypatch.setenv("DARTMASTER_DB_PATH", str(tmp_path / "dartmaster.sqlite3"))
     response = TestClient(main.app).get("/api/historical-results/missing")
     assert response.status_code == 404
+
+
+def test_delete_single_historical_tournament_removes_all_matches_and_stats(tmp_path, monkeypatch):
+    client, tournament_id = completed_tournament(tmp_path, monkeypatch)
+
+    deleted = client.delete(f"/api/historical-results/{tournament_id}")
+    assert deleted.status_code == 204
+
+    history = client.get("/api/historical-results").json()
+    assert history["summary"]["tournaments"] == 0
+    assert history["summary"]["games"] == 0
+    assert history["summary"]["players"] == 0
+
+    missing = client.delete(f"/api/historical-results/{tournament_id}")
+    assert missing.status_code == 404
+
+
+def test_wipe_historical_games_preserves_saved_players(tmp_path, monkeypatch):
+    client, _ = completed_tournament(tmp_path, monkeypatch)
+    saved = client.post(
+        "/api/saved-players",
+        json={"display_name": "Roster Keeper", "gender": "male"},
+    )
+    assert saved.status_code == 201
+    saved_player_id = saved.json()["player_id"]
+
+    wiped = client.delete("/api/historical-results")
+    assert wiped.status_code == 200
+    assert wiped.json()["deleted_tournaments"] == 1
+    assert client.get("/api/historical-results").json()["summary"]["tournaments"] == 0
+    assert client.get("/api/historical-results").json()["summary"]["games"] == 0
+
+    roster = client.get("/api/saved-players").json()
+    assert any(player["player_id"] == saved_player_id for player in roster)
